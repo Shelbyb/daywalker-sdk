@@ -1,0 +1,44 @@
+name: No AI attribution
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: No AI attribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Reject AI co-author trailers and AI author or committer identities
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+            range="$base..$head"
+          else
+            range="${{ github.event.before }}..${{ github.sha }}"
+            if [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+              range="${{ github.sha }}^!"
+            fi
+          fi
+          pattern='^co-authored-by:.*(claude|anthropic|junie|jetbrains|cursor|gemini|copilot|openai|codex|devin|aider)|generated with .*claude'
+          identity='(claude|junie|cursor|gemini|copilot|codex|devin|aider|anthropic\.com|jetbrains\.com|openai\.com)'
+          fail=0
+          for sha in $(git rev-list --no-walk "$range" 2>/dev/null || git rev-list "$range"); do
+            if git log -1 --format=%B "$sha" | grep -qiE "$pattern"; then
+              echo "::error::$sha has an AI co-author or attribution trailer"; fail=1
+            fi
+            if git log -1 --format='%an %ae %cn %ce' "$sha" | grep -qiE "$identity"; then
+              echo "::error::$sha is authored or committed by an AI identity"; fail=1
+            fi
+          done
+          exit $fail
