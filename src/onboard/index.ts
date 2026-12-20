@@ -222,7 +222,8 @@ export async function runOnboard(opts: OnboardOptions, deps: OnboardDeps, ctx: O
 
     if (!stageAtLeast(state, "registered")) {
       // Register the key with the same Daywalker Auth the token was created on.
-      await deps.init({ service: slug, domain: host, ...(authUrl !== DEFAULT_AUTH_URL ? { "auth-url": authUrl } : {}) });
+      // Always pass the resolved URL, default included: otherwise init falls back to a DAYWALKER_AUTH_URL left in .env.local.
+      await deps.init({ service: slug, domain: host, "auth-url": authUrl });
       state.stage = "registered";
       saveState(statePath, state, dry);
     }

@@ -100,9 +100,11 @@ export async function login(api: OnboardApi, input: { email: string; password: s
 export async function listServices(api: OnboardApi, sessionToken: string): Promise<ServiceInfo[]> {
   const data = await api("/api/v1/services", { token: sessionToken });
   // Slugs end up in .env.local and on the terminal: keep only well-formed entries.
-  return (Array.isArray(data.services) ? data.services : []).filter(
-    (s: ServiceInfo) => s && typeof s.id === "string" && s.id && typeof s.slug === "string" && /^[a-z0-9_-]+$/.test(s.slug)
-  );
+  // Names and statuses are printed too: strip control characters so a service cannot rewrite the terminal.
+  const clean = (v: unknown) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, "") : v);
+  return (Array.isArray(data.services) ? data.services : [])
+    .filter((s: ServiceInfo) => s && typeof s.id === "string" && s.id && typeof s.slug === "string" && /^[a-z0-9_-]+$/.test(s.slug))
+    .map((s: ServiceInfo) => ({ ...s, name: clean(s.name) as string | undefined, status: clean(s.status) as string | undefined }));
 }
 
 export async function createToken(

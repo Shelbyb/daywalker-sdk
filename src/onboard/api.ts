@@ -68,7 +68,14 @@ export function createApi({
         await sleep(retryAfter > 0 ? Math.min(retryAfter * 1000, 5000) : baseDelayMs * 2 ** attempt);
         continue;
       }
-      const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+      let data: Record<string, any>;
+      try {
+        data = (await res.json()) as Record<string, any>;
+      } catch (err) {
+        // A timed-out or dropped body must not read as an empty success: the caller would advance its stage.
+        if (res.ok) throw new OnboardApiError(0, `Network error reading the response: ${(err as Error).message}`);
+        data = {};
+      }
       if (!res.ok) {
         const message = String(data.message || data.error || `HTTP ${res.status}`);
         throw new OnboardApiError(res.status, res.status === 429 ? `Rate limited: ${message}` : message, data.code);

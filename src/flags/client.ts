@@ -182,11 +182,30 @@ export class DevPulseClient {
   /** Fetch flags for the current context and apply them unless identify() moved on (or close()) meanwhile. */
   private async loadFlags(): Promise<boolean> {
     const seq = this.contextSeq;
-    const flags = await this.fetchFlags();
+    const touched = new Set<string>();
+    this.touched = touched;
+    this.putDuringFetch = false;
+    let flags: FlagSet;
+    try {
+      flags = await this.fetchFlags();
+    } finally {
+      this.touched = null;
+    }
     if (seq !== this.contextSeq || this.closed) return false;
+    // A stream put is a newer full snapshot than this response, so this one is stale.
+    if (this.putDuringFetch) return false;
+    // Keys the stream patched or deleted while this response was in flight are newer than it: keep the stream's view.
+    for (const key of touched) {
+      if (this.flag(key)) flags[key] = this.flags[key]!;
+      else delete flags[key];
+    }
     this.replaceAll(flags);
     return true;
   }
+
+  /** Keys changed by stream events while a snapshot fetch is in flight, or null when none is. */
+  private touched: Set<string> | null = null;
+  private putDuringFetch = false;
 
   private async fetchFlags(): Promise<FlagSet> {
     const timeout = requestTimeout();
@@ -202,10 +221,14 @@ export class DevPulseClient {
   private onStreamEvent(type: string, data: string) {
     try {
       const payload = JSON.parse(data);
-      if (type === "put") this.replaceAll(payload as FlagSet);
-      else if (type === "patch") {
+      if (type === "put") {
+        if (this.touched) this.putDuringFetch = true;
+        this.replaceAll(payload as FlagSet);
+      } else if (type === "patch") {
         const { key, ...state } = payload as FlagState & { key: string };
-        if (typeof key !== "string" || typeof state.version !== "number") throw new Error("patch without key or version");
+        // JSON numbers like 1e400 parse to Infinity, which would freeze the flag at a version nothing can beat.
+        if (typeof key !== "string" || !Number.isFinite(state.version)) throw new Error("patch without key or version");
+        this.touched?.add(key);
         const prev = this.flag(key);
         if (prev && prev.version > state.version) return;
         if ((this.deleted.get(key) ?? -Infinity) >= state.version) return;
@@ -215,7 +238,8 @@ export class DevPulseClient {
         this.writeCache();
       } else if (type === "delete") {
         const { key, version } = payload as { key: string; version: number };
-        if (typeof key !== "string" || typeof version !== "number") throw new Error("delete without key or version");
+        if (typeof key !== "string" || !Number.isFinite(version)) throw new Error("delete without key or version");
+        this.touched?.add(key);
         const prev = this.flag(key);
         if (prev ? prev.version > version : (this.deleted.get(key) ?? -Infinity) >= version) return;
         this.deleted.set(key, version);
@@ -237,7 +261,8 @@ export class DevPulseClient {
       if (JSON.stringify(a) !== JSON.stringify(b)) changes[key] = { current: b ?? null, previous: a };
     }
     this.flags = flagMap(next);
-    this.deleted.clear();
+    // Keep tombstones for keys this snapshot omits, so an older patch can't resurrect them; a key it carries is live again.
+    for (const key of Object.keys(next)) this.deleted.delete(key);
     this.writeCache();
     this.markReady();
     if (Object.keys(changes).length) this.emitChanges(changes);
@@ -366,6 +391,8 @@ export class DevPulseClient {
   async identify(context: ContextInput, opts: { hash?: string } = {}): Promise<Record<string, FlagValue>> {
     this.contextSeq++;
     this.context = context;
+    // Tombstones belong to the old context's flag set.
+    this.deleted.clear();
     if (opts.hash !== undefined) this.options.hash = opts.hash;
     if (this.options.offline || this.closed) return this.allFlags();
     this.events?.identify(context);

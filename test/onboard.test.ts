@@ -117,7 +117,8 @@ describe("onboard flow", () => {
     assert.deepStrictEqual(tokenBody.allowedOrigins, ["https://localhost:3000", "https://sonalyze.example.com"]);
 
     assert.strictEqual(envStore.get("DAYWALKER_API_KEY"), "srv_live_secret");
-    assert.deepStrictEqual(inits, [{ service: "sonalyze", domain: "sonalyze.example.com" }]);
+    // The resolved auth URL is always forwarded, default included, so init can't pick up a stale DAYWALKER_AUTH_URL.
+    assert.deepStrictEqual(inits, [{ service: "sonalyze", domain: "sonalyze.example.com", "auth-url": "https://auth.daywalker.dev" }]);
     assert.ok(!fs.existsSync(path.join(dir, STATE_FILE)), "state file removed when finished");
     assert.ok(!logs.join("\n").includes("srv_live_secret"), "token is never logged");
   });
