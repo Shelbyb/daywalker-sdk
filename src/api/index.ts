@@ -241,7 +241,9 @@ export class ApiClient {
     // Reject dot segments (also %2e-encoded, and the \ / tab / newline forms the URL parser rewrites) so an
     // interpolated id such as ".." (encodeURIComponent leaves it alone) cannot climb to another endpoint.
     const pathname = path.split(/[?#]/, 1)[0]!;
-    if (/[\\\t\n\r]/.test(pathname) || pathname.split("/").some((s) => /^(?:\.|%2e){1,2}$/i.test(s))) throw new Error("path must not contain . or .. segments");
+    // The URL parser drops leading and trailing C0 controls and spaces before it resolves dot segments, so "..  " is ".." to it.
+    const resolvable = pathname.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "");
+    if (/[\\\t\n\r]/.test(pathname) || resolvable.split("/").some((s) => /^(?:\.|%2e){1,2}$/i.test(s))) throw new Error("path must not contain . or .. segments");
     const u = new URL(`${this.host}${path}`);
     if (u.origin !== this.origin) throw new Error("path must stay on the configured host");
     for (const [k, v] of Object.entries(query ?? {})) {

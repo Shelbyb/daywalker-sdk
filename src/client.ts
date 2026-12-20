@@ -327,16 +327,21 @@ function isRateLimitWindow(value: unknown): value is RateLimitWindow {
  * epoch seconds or epoch ms. Undefined when it says nothing, NaN when what it says can't be read.
  */
 function answerExpiry(json: Record<string, unknown>, payloadData: Record<string, unknown>): number | undefined {
+  // Every supplied expiry counts, and the earliest wins: a later one must not hide an expired one.
+  let earliest: number | undefined;
   for (const src of [payloadData, json]) {
     for (const k of ["expiresAt", "expires_at", "exp"]) {
       const v = src[k];
       if (v === undefined || v === null) continue;
-      if (typeof v === "number") return Number.isFinite(v) ? (v < 1e11 ? v * 1000 : v) : NaN;
-      if (typeof v === "string") return Date.parse(v);
-      return NaN;
+      let ms: number;
+      if (typeof v === "number") ms = Number.isFinite(v) ? (v < 1e11 ? v * 1000 : v) : NaN;
+      else if (typeof v === "string") ms = Date.parse(v);
+      else ms = NaN;
+      if (Number.isNaN(ms)) return NaN;
+      earliest = earliest === undefined ? ms : Math.min(earliest, ms);
     }
   }
-  return undefined;
+  return earliest;
 }
 
 /** Why a `valid: true` answer can't be trusted as a validation result, or null when its shape is sane. */
@@ -1564,7 +1569,9 @@ export class Daywalker {
       } catch {
         bundle = null;
       }
-      if (bundle && Date.parse(bundle.expiresAt) <= Date.now()) {
+      // Fail closed: a missing or unreadable expiry compares false against anything and would cache the bundle forever.
+      const bundleExpiry = bundle ? Date.parse(bundle.expiresAt) : NaN;
+      if (bundle && (!Number.isFinite(bundleExpiry) || bundleExpiry <= Date.now())) {
         throw new DaywalkerAuthError(`Daywalker Auth returned an expired bundle for ${slug}`, 502, "BUNDLE_UNREADABLE");
       }
       if (bundle) {

@@ -192,7 +192,7 @@ export class DevPulseNodeClient extends Emitter {
         const isFlag = kind === "flags";
         const prev = isFlag ? this.store.getFlag(key) : this.store.getSegment(key);
         if (type === "patch") this.store.upsert(isFlag ? "flag" : "segment", payload.data);
-        else if (typeof payload.version === "number" && (!prev || prev.version < payload.version)) {
+        else if (Number.isFinite(payload.version) && (!prev || prev.version < payload.version)) {
           // Keep a tombstone so a delayed patch with an older version can't resurrect it.
           const tombstone = { key, version: payload.version, deleted: true } as FlagConfig & SegmentConfig;
           (isFlag ? this.store.flags : this.store.segments).set(key, tombstone);

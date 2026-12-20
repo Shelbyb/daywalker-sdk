@@ -130,7 +130,14 @@ class Store {
         const raw = localStorage.getItem(this.key);
         const s = raw ? (JSON.parse(raw) as State | null) : null;
         // Ignore corrupted or foreign values instead of throwing from the constructor.
-        if (s && typeof s === "object" && typeof s.distinctId === "string") this.mem = s;
+        if (s && typeof s === "object" && typeof s.distinctId === "string") {
+          // Keep the identity, but drop a session that isn't the shape the SDK writes (a string would throw later).
+          const sess = s.session as unknown;
+          if (sess !== undefined && !(typeof sess === "object" && sess !== null && typeof (sess as { id?: unknown }).id === "string" && Number.isFinite((sess as { last?: number }).last) && Number.isFinite((sess as { start?: number }).start))) {
+            delete s.session;
+          }
+          this.mem = s;
+        }
       } catch {
         /* storage blocked: memory only */
       }
@@ -439,6 +446,15 @@ export class Analytics {
     if (!batch.length) return true;
     const f = this.opts.fetch ?? globalThis.fetch;
     const ms = this.opts.timeoutMs ?? 10_000;
+    // AbortController + timer rather than AbortSignal.timeout, which some browser runtimes lack (a hung request would then block flush forever).
+    const ctl = ms > 0 && typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctl
+      ? setTimeout(() => {
+          const timeout = new Error(`DevPulse analytics request timed out after ${ms} ms`);
+          timeout.name = "TimeoutError";
+          ctl.abort(timeout);
+        }, ms)
+      : undefined;
     try {
       const res = await f(this.endpoint, {
         method: "POST",
@@ -446,11 +462,11 @@ export class Analytics {
         body,
         // Browsers reject keepalive bodies over 64 KiB outright, so only small ones get it.
         keepalive: isBrowser && byteLength(body) < KEEPALIVE_MAX_BYTES,
-        signal: ms > 0 && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined,
+        signal: ctl?.signal,
       });
+      this.backoff = 0;
       if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) {
-        if (!res.ok) this.opts.onError?.(new Error(`DevPulse analytics rejected ${batch.length} events: HTTP ${res.status}`));
-        this.backoff = 0;
+        if (!res.ok) this.notifyError(new Error(`DevPulse analytics rejected ${batch.length} events: HTTP ${res.status}`));
         return true;
       }
       throw new Error(`HTTP ${res.status}`);
@@ -464,9 +480,21 @@ export class Analytics {
       // Events captured while this batch was in flight may push the queue past its cap.
       if (this.queue.length > this.opts.maxQueueSize) this.queue.splice(0, this.queue.length - this.opts.maxQueueSize);
       this.backoff = Math.min(60_000, (this.backoff || 1000) * 2);
-      this.opts.onError?.(err as Error);
+      // Schedule the retry before reporting, so a throwing onError can't stop it.
       this.schedule();
+      this.notifyError(err as Error);
       return false;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  /** Report to onError without letting a throwing callback break queue handling. */
+  private notifyError(err: Error) {
+    try {
+      this.opts.onError?.(err);
+    } catch {
+      /* the callback's own failure is not the SDK's to rethrow */
     }
   }
 

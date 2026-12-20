@@ -160,8 +160,13 @@ export class MemoryStore implements DataStore {
     if (data) this.replace(data);
   }
   replace(data: { flags?: Record<string, FlagConfig>; segments?: Record<string, SegmentConfig> }) {
-    this.flags = new Map(Object.entries(data.flags ?? {}));
-    this.segments = new Map(Object.entries(data.segments ?? {}));
+    // Keep tombstones the snapshot omits, so a delayed older patch can't resurrect a deleted item.
+    const keepTombstones = <T extends { deleted?: boolean }>(prev: Map<string, T>, next: Map<string, T>) => {
+      for (const [k, v] of prev) if (v.deleted && !next.has(k)) next.set(k, v);
+      return next;
+    };
+    this.flags = keepTombstones(this.flags, new Map(Object.entries(data.flags ?? {})));
+    this.segments = keepTombstones(this.segments, new Map(Object.entries(data.segments ?? {})));
   }
   /** Apply a versioned upsert; stale versions are ignored. Returns true when applied. */
   upsert(kind: "flag" | "segment", item: FlagConfig | SegmentConfig): boolean {
