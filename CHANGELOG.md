@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.1
+- **Docs:** the README is emptied for now while it is rewritten. No code changes.
+
 ## 0.19.0
 - **Security fixes:**
   - **Token expiry.** Expired tokens are now always refused:
